@@ -19,8 +19,9 @@
   (the plain modules: 22), and with the model's own drafts 148 on code and 178 on JSON, 118 on prose and 121 on a
   worked equation (a pass with a canvas costs that Mac five steps, so drafting pays only where most drafts are kept; a request
   whose drafts lose goes on a token a step and tries again later; `LOCALS_ZAYA_DRAFT=0`: never). A canvas serves two
-  passes here where the release's servers run one a pass. Prompts are read at 980 tokens/s, and at 20,000 tokens of
-  context a reply is written at 79. Tool calls are Qwen3.5's in `<zyphra_tool_call>` tags (`zaya_xml`). Every engine
+  passes here where the release's servers run one a pass. Prompts are read at 2,150 tokens/s (1,300 at 20,000
+  tokens), and at 20,000 tokens of context a reply is written at 86; past about 10,000 tokens of context a request
+  does not draft, since every row of a pass attends to all of it. Tool calls are Qwen3.5's in `<zyphra_tool_call>` tags (`zaya_xml`). Every engine
   change is for ZAYA alone. Not done: a number-by-number comparison with transformers' or vLLM's code (no PyTorch on
   the Mac it was written on: the model is checked against a NumPy transcription of transformers' code, the kernels
   against the plain modules in float32 on the real weights, 3e-6 apart); in bfloat16 the kernels and the modules

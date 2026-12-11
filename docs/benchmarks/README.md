@@ -888,10 +888,14 @@ tokens 14.7, one token and a canvas 27, 8 tokens and a canvas 34 (61 through the
 for one row and 4.9 for eight; the draft head 4.5 ms for 7 rows and the Markov head 0.44 a draft. Of a one-token pass the experts are 1.9 ms, the projections 0.9,
 the convolution 0.9, the router 1.2 and the two residual norms 1.3 when each is timed alone.
 
-**Prompts and long contexts**: prompts are read at 980 tokens/s (5,000 tokens) and 790 (20,000). A fact placed in
+**Prompts and long contexts**: prompts are read at 2,150 tokens/s (900 tokens), 1,940 (5,000) and 1,300 (20,000),
+with 6.8 to 7.2 GB of memory at the peak (980, 980 and 790 tokens/s and 9.5 to 10.2 GB while the grouped
+convolution was a product a token and head: 728 ms of a 1,024-token pass's 1,002, now 481 in all). A fact placed in
 860, 5,060 and 20,060 tokens was found. A one-token pass is 7.6 ms at 4,000 cached tokens and 9.8 at 20,000; a
-150-token reply after 20,068 tokens was written at 79 tokens/s (34 before a pass waited for the one before it and
-attended 8 rows at a time).
+150-token reply after 20,068 tokens was written at 86 tokens/s (34 before a pass waited for the one before it and
+attended 8 rows at a time; 79 while it still tried to draft). A request does not draft past about 10,000 cached
+tokens, where two passes that each kept 5 drafts of 7 would not gain on one-token steps: in Claude Code's sessions
+(prompts of 13,000 to 22,000 tokens) 231 tries had each run a canvas and paused after one pass.
 
 **Greedy text against the plain modules** (200 tokens, drafting on): the same for 41 tokens of code, 42 of prose,
 155 of JSON, 35 of the equation and all 83 of the copied sentence; at each first difference the modules' logits for

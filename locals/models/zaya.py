@@ -160,10 +160,12 @@ class CCA(nn.Module):
         s = seq.astype(mx.float32)
         wd = self.conv_qk_depthwise.weight.astype(mx.float32)
         d = s[:, :-1] * wd[:, 0, 0] + s[:, 1:] * wd[:, 0, 1] + self.conv_qk_depthwise.bias.astype(mx.float32)
-        d = d.astype(seq.dtype).astype(mx.float32).reshape(B, n + 1, -1, 1, self.dims)
+        # a head's tokens as one matrix times its two 128 x 128 taps (a product a token and head took 728 ms of a
+        # 1,024-token prompt pass's 1,002)
+        d = d.astype(seq.dtype).astype(mx.float32).reshape(B, n + 1, -1, self.dims).transpose(0, 2, 1, 3)
         wg = self.conv_qk_grouped.weight.astype(mx.float32).reshape(-1, self.dims, self.dims, 2)  # (head, out, in, tap)
-        y = d[:, :-1] @ wg[..., 0].swapaxes(-1, -2) + d[:, 1:] @ wg[..., 1].swapaxes(-1, -2)
-        return y.squeeze(-2) + self.conv_qk_grouped.bias.astype(mx.float32).reshape(-1, self.dims)
+        y = d[:, :, :-1] @ wg[..., 0].swapaxes(-1, -2) + d[:, :, 1:] @ wg[..., 1].swapaxes(-1, -2)
+        return y.transpose(0, 2, 1, 3) + self.conv_qk_grouped.bias.astype(mx.float32).reshape(-1, self.dims)
 
     def heads_of(self, seq: mx.array) -> Tuple[mx.array, mx.array]:
         """(queries (B, N, 8, dims), keys (B, N, 2, dims)) before their norm, float32: the convolution plus the

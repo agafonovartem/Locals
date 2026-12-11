@@ -1258,7 +1258,7 @@ class HybridBatchEngine(BatchEngine):
             return False
         if not r.out or len(r.out) < getattr(r, "md_resume", 0) or r.max_tokens - len(r.out) < 3:
             return False
-        if getattr(mtp, "single_forward", False) and not mtp.due(r):  # (ZAYA only: its own count of when drafting pays)
+        if getattr(mtp, "single_forward", False) and not mtp.due(r, cache):  # (ZAYA only: its own count of when drafting pays)
             return False
         return self._drafts_allowed(r, cache)[0]
 

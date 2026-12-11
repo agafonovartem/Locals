@@ -387,6 +387,24 @@ def test_the_engine_writes_the_models_text_with_its_own_drafts(monkeypatch):
         assert r.drafted_model[0] == eng.counters["drafted"]
 
 
+def test_a_long_cache_is_not_drafted_into():
+    m = _model(2)
+    sf = zf.SingleForward(m)
+
+    class R:
+        out = [0] * 64
+
+    class C:
+        def __init__(self, n):
+            self._idx = n
+
+    assert sf.due(R(), [C(2000)]) and sf.due(R(), [C(8000)])
+    assert not sf.due(R(), [C(13000)]) and not sf.due(R(), [C(22000)])  # (an agent's prompts)
+    assert sf.due(R(), [C(2000)])  # the cache's length decides, each time it is asked
+    R.out = [0] * 8
+    assert not sf.due(R(), [C(2000)])  # before the first try
+
+
 def test_requests_together_write_what_each_writes_alone():
     for quantized in (False, True):
         m = _model(7, quantized=quantized)

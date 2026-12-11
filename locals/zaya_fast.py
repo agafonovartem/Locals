@@ -58,6 +58,7 @@ class SingleForward:
         self.reuse = True
         self.first, self.pause, self.most = 16, 64, 1024  # tokens before the first try, and between tries that lose
         self.slack = 1.5  # steps a run of passes may lose before it pauses
+        self.hope = 5.0  # drafts a pass keeps of 7 on text that suits drafting (code, JSON: 5.5 to 6.2 measured)
         self.token_cost, self.canvas_cost, self.draft_cost = DRAFT_TOKEN_COST, CANVAS_COST, DRAFT_COST
         self.token_slope, self.canvas_slope = TOKEN_SLOPE, CANVAS_SLOPE
         self._ctx = 0.0  # thousands of tokens in the cache (a row's attention costs more with them)
@@ -68,9 +69,21 @@ class SingleForward:
     def _at(cache) -> int:
         return int(cache[0]._idx)
 
-    def due(self, r) -> bool:
-        """Whether the request may draft now (the engine asks before it leaves its one-token steps for a pass)."""
-        return len(r.out) >= max(self.first, getattr(r, "sf_resume", 0))
+    def due(self, r, cache=None) -> bool:
+        """Whether the request may draft now (the engine asks before it leaves its one-token steps for a pass): past
+        its first tokens and its pause, and with a cache short enough for drafting to pay at all."""
+        if len(r.out) < max(self.first, getattr(r, "sf_resume", 0)):
+            return False
+        if cache is not None:
+            self.at(cache)
+        return self.can_pay()
+
+    def can_pay(self) -> bool:
+        """Whether two passes, one of them with a canvas, that each kept ``hope`` of their drafts would gain on
+        one-token steps with a cache of this size. Every row of a pass attends to the whole cache, so past about
+        10,000 tokens (an M4 Pro's costs) even text that keeps 5 drafts of 7 loses: in Claude Code's sessions, whose
+        prompts are 13,000 to 22,000 tokens, 231 tries each ran a canvas and were paused after one pass."""
+        return 2 * self.hope - 2 * self.count * self.token() - 2 * self.draft_cost - self.cost(True) + self.draft_cost > 0
 
     def _row(self, r, cache) -> int:
         """The held canvas's row for the first draft after the cache's tokens; 0 without one."""

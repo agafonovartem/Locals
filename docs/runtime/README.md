@@ -918,7 +918,8 @@ a canvas serves until the text has passed its rows (a new one every second pass,
 pass), and drafting is weighed in steps: on an M4 Pro a canvas costs 2.25 steps of one token, a row more 0.18 and
 making 7 drafts 0.95 (more with a long cache), so a pass with a canvas must keep 5 drafts to pay. A request's
 passes go on while they gain and pause for 64 tokens (twice as long each time in a row) once they have lost a step
-and a half; the first try is after 16 tokens. A prompt-lookup draft, which costs no canvas, is taken where one
+and a half; the first try is after 16 tokens, and there is none while the cache is too long for two passes that
+each kept 5 drafts to gain (`can_pay`: past about 10,000 tokens on that Mac). A prompt-lookup draft, which costs no canvas, is taken where one
 matches. `LOCALS_ZAYA_DRAFT=0` runs a token a step; `LOCALS_ZAYA_CANVAS_REUSE=0` a canvas every pass;
 `LOCALS_ZAYA_ROWS`, `_DRAFTS`, `_FIRST`, `_PAUSE`, `_SLACK`, `_DRAFT_TOKEN_COST`, `_CANVAS_COST` and `_DRAFT_COST` set
 the rest (the costs are an M4 Pro's: another GPU's differ and are not measured when the model loads).
