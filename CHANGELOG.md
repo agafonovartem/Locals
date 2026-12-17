@@ -2,6 +2,19 @@
 
 ## 0.2.3 (unreleased)
 
+- Qwen4-35B-A3B's build can be made closer to the release at the same size and speed: `python -m
+  locals.convert_qwen4 --calibrate` (`calibrate_qwen4.py`). The 370 tensors of the model's layers that hold 3 or 4
+  bits (routed experts, attention and gated delta projections, shared experts) are rounded against what they read
+  on 74,699 tokens of text that come with Locals (`qwen4_calibration.json`), a column at a time with each column's
+  error carried to the columns after it (GPTQ), a routed expert against the tokens routed to it. Nothing is
+  trained, and the tensors, bits, groups, files and the engine are as they were. The release is still downloaded
+  once and the model run a layer at a time with the release's weights. On an M4 Pro with 24 GB, at temperature 0
+  with the drafting head off, 93.4% of the tokens the build wrote in reply to 24 prompts were the release's own
+  first choice (95% interval 91.3 to 95.2) where the build made without the flag gives 91.3% (89.3 to 93.3); on
+  texts kept out of the calibration its first choice is the release's at 93.7% of 4,171 positions against 90.2%;
+  115 of 120 short tasks right against 110; 68.0 tokens/s for one request against 68.1. It takes about 70 minutes more
+  (100 s a layer) and 11 GB of memory,
+  and can be stopped and run again.
 - Thinking Machines' Inkling 2 Mini Base runs in Locals: `--model inkling-base` (`thinkingmachines/Inkling-2-Mini-Base`,
   released 2026-12-11: Inkling 2 Mini before post-training). Its release has the same tensors as Inkling 2 Mini's,
   name for name and shape for shape, with other values (the same bytes are only the vision tower's backbone, which

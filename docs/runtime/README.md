@@ -26,6 +26,7 @@ After these steps, `mx.set_wired_limit` is set to the GPU's `max_recommended_wor
 | `qwen4_fast.py` | Qwen4's layers in kernels: hyper-connections, router and experts, gated delta projections, attention's heads and the indexer's pick; `bind_draft`, `drafts_ok` |
 | `qwen4_draft.py` | Qwen4's drafting head outside the engine: `write` (greedy text with drafts, for measuring) |
 | `convert_qwen4.py` | Qwen4-35B-A3B's build for a 24 GB Mac from the release, a file at a time |
+| `calibrate_qwen4.py` | `convert_qwen4 --calibrate`: that build with its 3- and 4-bit tensors rounded against what they read on text (GPTQ) |
 | `convert_qwen38.py` | Qwen3.8-Flash-Next's build from its 8-bit float release, a file at a time |
 | `qwen38_standin.py` | A stand-in for that release: its files, names, shapes and number formats, random weights |
 | `qwen38_check.py` | `python -m locals.qwen38_check`: a Mac's step on the stand-in or a build, and where its time goes |
@@ -883,6 +884,52 @@ GB with the drafting head (`model-mtp-*.safetensors`, 0.4 GB in memory). The n-g
 SSD. `NgramTable` reads a token's 16 rows with `os.preadv` on 16 threads and keeps the last 65,536: 0.65 ms a token
 cold, 0.02 warm. In memory: 17.1 GB of weights, 17.5 with the head, which leaves a 24 GB Mac little: with 4 GB of other apps open,
 13% of its memory was free after loading and 7% after a request with tools (no swap written).
+
+**The calibrated build** (`python -m locals.convert_qwen4 --calibrate`, `calibrate_qwen4.py`). The build above
+rounds each group of 64 weights to the nearest of 8 or 16 levels between the group's least and largest weight,
+whatever the layer reads. `--calibrate` writes the same tensors, bits, groups and files, so the model, the kernels
+and the engine read it unchanged, with other codes, scales and biases in the 370 tensors of the layers that hold 3
+or 4 bits (the routed experts, the attention and gated delta projections, the shared experts). The release is still
+downloaded once: its three last files, which hold every layer's small tensors, wait until the last layer, the
+others come as the layers need them. The model is run a layer at a time over 343 texts (`qwen4_calibration.json`,
+74,699 tokens: questions with answers in the chat template, thinking off) with the release's weights in bfloat16
+and float32 activations, the texts' streams waiting on the SSD between layers (32 KB a token). In a layer:
+
+- each tensor's input is recorded as its second moment H = sum x x^T. A routed expert gets a moment of its own,
+  over the tokens the release's router sends it, each weighted by the square of its routing weight, plus 0.1 of
+  the layer's mean moment (a layer's median expert reads 1,100 to 1,900 of the tokens, and in half the layers some
+  expert reads none and is rounded against the mean alone). An expert's down projection gets the moment of what its gate and up projections give it after they are rounded.
+- the tensor is rounded a column at a time, and each column's error is carried to the columns not yet rounded
+  through the inverse of H (GPTQ, Frantar et al. 2022: a Cholesky factor of the inverse, 1% of H's mean diagonal
+  added to it), a group of 64 columns at a time, 32 experts at once. A group's scale and bias are the best of six
+  ranges (100% to 65% of least to largest) by the error they leave, and are rounded to bfloat16 before any code
+  is chosen, since that is how the build stores them.
+
+The streams go on with the release's weights, not the rounded ones, so each layer is calibrated on the inputs the
+release gives it. No weight is trained and nothing is fitted but the rounding. Measured on an M4 Pro with 24 GB
+(2026-12-17), drafting head off, against the release run a layer at a time in float32:
+
+| | `convert_qwen4` | `--calibrate` |
+|---|---|---|
+| reply tokens that are the release's first choice (24 prompts, 4,064 and 4,031 tokens; 95% interval over prompts) | 91.3% (89.3 to 93.3) | 93.4% (91.3 to 95.2) |
+| mean log-probability the release gives the reply's tokens | -0.250 | -0.186 |
+| the build's first choice is the release's, on 4,171 positions of 32 texts kept out of the calibration | 90.2% | 93.7% |
+| the same on 6,941 positions of 20 texts Qwen4 wrote itself | 88.3% | 91.6% |
+| 120 short tasks with one right answer | 110 | 115 |
+| tokens/s, one request and two at once | 68.1, 105.7 | 68.0, 103.6 |
+| error of what a layer adds to the streams, mean of the 40 layers (kept-out texts) | 0.041 | 0.015 |
+
+The two intervals of the first row overlap; the kept-out texts, with more positions, show the same gain. None of
+the 24 prompts or the 120 tasks is in the calibration texts. The texts' answers were written by Inkling 2 Mini,
+not by Qwen4 (a Qwen4 server did not stay inside this Mac's memory long enough to write them), and the texts
+Qwen4 wrote itself gain as much. What did not help, each tried on the first layers: fitting an expert's down
+projection by least squares to the release's output before rounding it, and stronger shrinkage or damping. More
+text helped (the first layer's error fell by a quarter from 27,000 tokens to 75,000). About half of what error
+is left in a layer comes from the 4-bit tensors outside the routed experts (0.6 GB of the build).
+
+It takes about 100 s a layer on an M4 Pro (68 minutes for the 40, the download running beside it), 11.3 GB of
+memory at its peak and about 15 GB more disk than the build without it. A run that is stopped goes on after the last layer it
+finished. A folder that holds a build made without `--calibrate` is refused.
 
 **Caches.** A flat list, a layer's entry then its second where it has one: a gated delta layer's two arrays;
 attention's keys and values, then the indexer's as a KV cache too (a key a token, and each finished group's pooled

@@ -659,6 +659,23 @@ Close what you can, serve four requests at once at most (`--slots 4`), and
 raise the GPU's memory limit as for Inkling 2 Mini. [How Locals runs it](docs/runtime/README.md#qwen4-35b-a3b-modelsqwen4_moepy-qwen4_fastpy),
 [all its numbers](docs/benchmarks/README.md#14-alibabas-qwen4-35b-a3b-m4-pro-24-gb).
 
+`--calibrate` makes a build that follows the release more closely at the same
+size and speed:
+
+```bash
+uvx --python 3.12 --from git+https://github.com/Generated-Computers/Locals python -m locals.convert_qwen4 --calibrate
+```
+
+The model is run over 75,000 tokens of text while its build is made, and the
+3- and 4-bit weights of each layer are rounded against what the layer reads
+there, with no training. On 24 prompts at temperature 0, 93.4% of the tokens
+this build wrote were the release's own first choice, against 91.3% for the
+build above, at 68 tokens/s for both (drafting head off). It takes about
+70 minutes longer to make (100 s a layer on an M4 Pro), 11 GB of memory and
+about 15 GB more disk while it runs. A build made without
+`--calibrate` is not changed in place: if the folder holds one, give `--out`
+another folder.
+
 ### ZAYA1.5-8B-Diffusion
 
 Zyphra's [ZAYA1.5-8B-Diffusion](https://huggingface.co/Zyphra/ZAYA1.5-8B-Diffusion)

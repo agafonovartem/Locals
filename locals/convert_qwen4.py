@@ -20,6 +20,10 @@ The build:
   maps into memory and reads on the CPU.
 * the drafting head in files of its own (``model-mtp-*.safetensors``), the same recipe.
 * no vision tower: text only.
+
+``--calibrate`` makes the same build with other numbers in its 3- and 4-bit tensors: each is rounded against what
+it reads on 75,000 tokens of text, a column at a time with the error carried to the columns not yet rounded
+(locals/calibrate_qwen4.py). The same files, bits, size and speed; about 70 minutes more on an M4 Pro, and 11 GB of memory.
 """
 
 import json
@@ -210,8 +214,9 @@ def fetch(fname, staging, repo=None, rev=None):
     return str(path)
 
 
-def convert_all(staging, outdir):
-    staging, outdir = Path(staging), Path(outdir)
+def begin(staging, outdir):
+    """The build's folder with the release's small files in ``_convert``: (that folder, the release's tensor ->
+    file, its files, each one's name in the build)."""
     outdir.mkdir(parents=True, exist_ok=True)
     meta = outdir / "_convert"
     meta.mkdir(exist_ok=True)
@@ -221,7 +226,30 @@ def convert_all(staging, outdir):
     index = json.loads((meta / "model.safetensors.index.json").read_text())["weight_map"]
     files = sorted(set(index.values()))
     n = len(files)
-    outname = {f: f"model-{i + 1:05d}-of-{n:05d}.safetensors" for i, f in enumerate(files)}
+    return meta, index, files, {f: f"model-{i + 1:05d}-of-{n:05d}.safetensors" for i, f in enumerate(files)}
+
+
+def save_file(outdir, meta, name, out, quant):
+    """One of the release's files as the build holds it: the model's tensors, the drafting head's in a file of
+    their own, and the marks a run that is started again reads."""
+    main_part = {k: v for k, v in out.items() if not k.startswith("mtp.")}
+    draft = {k: v for k, v in out.items() if k.startswith("mtp.")}
+    keys = {}
+    if main_part:
+        mx.save_safetensors(str(outdir / name), main_part, metadata={"format": "mlx"})
+        keys.update({k: name for k in main_part})
+    if draft:
+        dname = name.replace("model-", "model-mtp-")
+        mx.save_safetensors(str(outdir / dname), draft, metadata={"format": "mlx"})
+        keys.update({k: dname for k in draft})
+    (meta / (name + ".quant.json")).write_text(json.dumps(quant))
+    (meta / (name + ".keys.json")).write_text(json.dumps(keys))
+    (meta / (name + ".done")).write_text("")
+
+
+def convert_all(staging, outdir):
+    staging, outdir = Path(staging), Path(outdir)
+    meta, index, files, outname = begin(staging, outdir)
     todo = [f for f in files if not (meta / (outname[f] + ".done")).exists()]
     print(f"{len(files)} files, {len(todo)} to do", flush=True)
 
@@ -247,25 +275,18 @@ def convert_all(staging, outdir):
                 convert(name, weights[name], out, quant, log, outdir)
                 mx.eval(*[out[k] for k in out])
             log.flush()
-            main_part = {k: v for k, v in out.items() if not k.startswith("mtp.")}
-            draft = {k: v for k, v in out.items() if k.startswith("mtp.")}
-            keys = {}
-            if main_part:
-                mx.save_safetensors(str(outdir / outname[f]), main_part, metadata={"format": "mlx"})
-                keys.update({k: outname[f] for k in main_part})
-            if draft:
-                dname = outname[f].replace("model-", "model-mtp-")
-                mx.save_safetensors(str(outdir / dname), draft, metadata={"format": "mlx"})
-                keys.update({k: dname for k in draft})
-            (meta / (outname[f] + ".quant.json")).write_text(json.dumps(quant))
-            (meta / (outname[f] + ".keys.json")).write_text(json.dumps(keys))
-            (meta / (outname[f] + ".done")).write_text("")
-            del weights, out, main_part, draft
+            save_file(outdir, meta, outname[f], out, quant)
+            del weights, out
             os.remove(p)
             mx.clear_cache()
             print(f"converted {f} -> {outname[f]} in {time.time() - t:.0f} s; free disk "
                   f"{shutil.disk_usage(str(outdir)).free / 1e9:.1f} GB", flush=True)
+    finish(outdir, meta, files, outname)
 
+
+def finish(outdir, meta, files, outname, calibration=None):
+    """The build's config, index, tokenizer and README, once every file is converted. ``calibration``: what
+    locals.calibrate_qwen4 rounded the 3- and 4-bit tensors against (config.json's "calibration")."""
     quant, weight_map = {}, {}
     for f in files:
         quant.update(json.loads((meta / (outname[f] + ".quant.json")).read_text()))
@@ -285,6 +306,8 @@ def convert_all(staging, outdir):
     cfg["quantization_config"] = qcfg
     cfg["mtp_quantization"] = {k: v for k, v in sorted(quant.items()) if k.startswith("mtp.")}
     cfg["ngram_table"] = {"file": "ngram.i8", "scales": "ngram.scale.f16", "rows": NGRAM_ROWS * NGRAM_PARTS, "dim": NGRAM_DIM}
+    if calibration:
+        cfg["calibration"] = calibration
     (outdir / "config.json").write_text(json.dumps(cfg, indent=2))
     total = sum((outdir / o).stat().st_size for o in set(weight_map.values()))
     (outdir / "model.safetensors.index.json").write_text(
@@ -299,7 +322,11 @@ def convert_all(staging, outdir):
         "down projection 4-bit in layers 0-4, 7, 10, ..., 34 and 35-39; embedding, output layer, routers, shared-expert "
         "gates, GDN a/b projections, hyper-connection mixers, n-gram projections and indexers 8-bit; every other linear "
         "layer 4-bit. The n-gram table is ngram.i8 (int8 rows, a scale a row in ngram.scale.f16), read from the disk. "
-        "The drafting head is in model-mtp-*.safetensors. Text only.\n\nThe model is Apache-2.0 (see LICENSE).\n")
+        "The drafting head is in model-mtp-*.safetensors. Text only.\n\n"
+        + (f"The 3- and 4-bit tensors of the model's layers are rounded against what they read on {calibration['tokens']:,} "
+           "tokens of text (--calibrate: GPTQ, a column at a time with its error carried to the columns after it; "
+           "MLX reads them as any affine tensor).\n\n" if calibration else "")
+        + "The model is Apache-2.0 (see LICENSE).\n")
     print(f"done: {total / 1e9:.2f} GB of weights in {outdir}", flush=True)
 
 
@@ -309,9 +336,18 @@ def main(argv=None):
     ap = argparse.ArgumentParser(prog="python -m locals.convert_qwen4", description=__doc__.split("\n\n")[0])
     ap.add_argument("--out", default="~/models/Qwen4-35B-A3B-MLX-mixed-3-4bit", help="the build's folder")
     ap.add_argument("--staging", default=None, help="where the release's files wait their turn (default: OUT/_download)")
+    ap.add_argument("--calibrate", nargs="?", const="", default=None, metavar="TEXTS.json",
+                    help="round the 3- and 4-bit tensors against what they read on text (the texts that come with "
+                         "Locals, or a file of {\"prompt\", \"reply\"[, \"system\"]}): the same size and speed, "
+                         "closer to the release; about 70 minutes more and 11 GB of memory")
     args = ap.parse_args(argv)
     out = Path(args.out).expanduser()
-    convert_all(Path(args.staging).expanduser() if args.staging else out / "_download", out)
+    staging = Path(args.staging).expanduser() if args.staging else out / "_download"
+    if args.calibrate is None:
+        return convert_all(staging, out)
+    from . import calibrate_qwen4
+
+    calibrate_qwen4.convert_all(staging, out, args.calibrate or None)
 
 
 if __name__ == "__main__":
